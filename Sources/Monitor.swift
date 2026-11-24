@@ -3,14 +3,15 @@ import SwiftUI
 import UserNotifications
 
 @MainActor final class Monitor: NSObject, ObservableObject, UNUserNotificationCenterDelegate {
- @Published var items: [News] = []
- @Published var selected: Set<String> = ["main"] { didSet { save(); subscriptionChanged() } }
+ @Published var items: [News] = [] { didSet { updateVisibleItems() } }
+ @Published private(set) var visibleItems: [News] = []
+ @Published var selected: Set<String> = ["main"] { didSet { save(); subscriptionChanged(); updateVisibleItems() } }
  @Published var banners = true { didSet { save() } }
  @Published var sound = false { didSet { save() } }
  @Published var paused = false { didSet { save() } }
  @Published var mutedUntil = Date.distantPast { didSet { save() } }
- @Published var coinFilter = "" { didSet { save() } }
- @Published var keyword = "" { didSet { save() } }
+ @Published var coinFilter = "" { didSet { save(); updateVisibleItems() } }
+ @Published var keyword = "" { didSet { save(); updateVisibleItems() } }
  @Published var windowOpacity = 1.0 { didSet { save(); windowOpacityChanged?(windowOpacity) } }
  @Published var floating = false { didSet { save(); windowLevelChanged?(floating) } }
  @Published var connection = "正在连接"
@@ -37,7 +38,10 @@ import UserNotifications
  private let defaults = UserDefaults.standard
  private let session = URLSession(configuration: { let c = URLSessionConfiguration.default; c.timeoutIntervalForRequest = 20; c.timeoutIntervalForResource = 40; return c }())
  var policy: AlertPolicy { AlertPolicy(banners: banners, sound: sound, paused: paused, mutedUntil: mutedUntil) }
- var visibleItems: [News] { items.filter { !$0.channels.allSatisfy { !selected.contains($0) } && $0.matches(coins: coinFilter, keyword: keyword) } }
+ private func updateVisibleItems() {
+  let filtered = items.filter { !$0.channels.allSatisfy { !selected.contains($0) } && $0.matches(coins: coinFilter, keyword: keyword) }
+  if filtered != visibleItems { visibleItems = filtered }
+ }
  override init() {
   super.init()
   if let values = defaults.stringArray(forKey: "channels") { selected = Set(values).intersection(Set(Channel.all.map(\.id))) }
@@ -60,7 +64,8 @@ import UserNotifications
      if Task.isCancelled { return }
      await self.fetchChannel(key)
     }
-    self.connection = self.selected.isEmpty ? "未订阅频道" : (self.wsConnected ? "实时连接 · 其他频道轮询" : "REST 监控 · 实时连接重试中")
+    let status = self.selected.isEmpty ? "未订阅频道" : (self.wsConnected ? "实时连接 · 其他频道轮询" : "REST 监控 · 实时连接重试中")
+    if self.connection != status { self.connection = status }
     try? await Task.sleep(nanoseconds: 500_000_000)
    }
   }
@@ -133,7 +138,7 @@ import UserNotifications
    baselines[key] = Set(progress.received.prefix(100).map(\.no))
    etags[key] = progress.firstETag
    catchups[key] = nil
-   items = feed.items; lastSync = Date(); channelErrors[key] = nil; updateHealth()
+   if items != feed.items { items = feed.items }; lastSync = Date(); channelErrors[key] = nil; updateHealth()
    notify(fresh.filter { $0.matches(coins: coinFilter, keyword: keyword) })
   } catch {
    if Task.isCancelled || version != generation || !selected.contains(key) { return }
@@ -141,7 +146,10 @@ import UserNotifications
    updateHealth(); due[key] = Date().addingTimeInterval(30)
   }
  }
- private func updateHealth() { errorText = channelErrors.values.sorted().joined(separator: "\n") }
+ private func updateHealth() {
+  let message = channelErrors.values.sorted().joined(separator: "\n")
+  if errorText != message { errorText = message }
+ }
  private func startSocket() {
   socketTask = Task { [weak self] in
    var retry: Double = 1
@@ -164,12 +172,12 @@ import UserNotifications
      try await ws.send(.string("ping"))
      while !Task.isCancelled {
       let message = try await ws.receive()
-      self.lastFrame = Date(); self.wsConnected = true; retry = 1
+      self.lastFrame = Date(); if !self.wsConnected { self.wsConnected = true }; retry = 1
       let data: Data
       switch message { case .string(let s): data = Data(s.utf8); case .data(let d): data = d; @unknown default: continue }
       if let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any], obj["news_title"] != nil, self.selected.contains("main") { self.due["main"] = .distantPast }
      }
-    } catch { self.wsConnected = false }
+    } catch { if self.wsConnected { self.wsConnected = false } }
     self.heartbeat?.cancel(); ws.cancel(with: .goingAway, reason: nil)
     if Task.isCancelled { return }
     try? await Task.sleep(nanoseconds: UInt64(retry * 1_000_000_000)); retry = min(60, retry * 2)

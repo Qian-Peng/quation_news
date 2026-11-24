@@ -18,10 +18,6 @@ private func channelColor(_ key: String) -> Color {
 struct CardView: View {
  @ObservedObject var model: Monitor
  @State private var showSettings = false
- @State private var expanded: Int?
- private var timeFormatter: DateFormatter {
-  let f = DateFormatter(); f.timeZone = TimeZone(identifier: "Asia/Shanghai"); f.dateFormat = "MM-dd HH:mm:ss"; return f
- }
  var body: some View {
   VStack(spacing: 0) {
    header
@@ -48,14 +44,7 @@ struct CardView: View {
     }.padding()
     Spacer()
    } else {
-    ScrollView {
-     LazyVStack(spacing: 0) {
-      ForEach(model.visibleItems) { news in
-       newsRow(news)
-       Divider().opacity(0.25).padding(.horizontal, 20)
-      }
-     }
-    }
+    NewsList(items: model.visibleItems, selected: model.selected).equatable()
    }
    Divider().opacity(0.4)
    footer
@@ -80,49 +69,13 @@ struct CardView: View {
    Button { showSettings = true; model.refreshPermission() } label: { Image(systemName: "slider.horizontal.3") }.help("订阅与提醒设置").accessibilityLabel("订阅与提醒设置")
   }.buttonStyle(.borderless).padding(.horizontal, 20).padding(.top, 12).padding(.bottom, 14)
  }
- private func newsRow(_ news: News) -> some View {
-  let channel = news.channels.first(where: model.selected.contains) ?? "main"
-  let tint = channelColor(channel)
-  return VStack(alignment: .leading, spacing: 9) {
-   HStack(spacing: 6) {
-    Text(Channel.name(channel))
-     .font(.system(size: 11, weight: .semibold)).foregroundStyle(tint)
-     .padding(.horizontal, 7).padding(.vertical, 4)
-     .background(tint.opacity(0.12), in: Capsule()).lineLimit(1)
-    Spacer()
-    Text(timeFormatter.string(from: news.date)).font(.system(size: 13, weight: .medium, design: .monospaced)).foregroundStyle(.secondary).fixedSize()
-   }
-   Button { if let url = news.safeURL { NSWorkspace.shared.open(url) } } label: {
-    Text(news.title).font(.system(size: 14, weight: .medium)).lineSpacing(5).multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading).foregroundStyle(.primary)
-   }.buttonStyle(.plain).help("打开原文")
-   HStack(spacing: 5) {
-    ForEach(Array((news.coins ?? []).prefix(5)), id: \.self) { coin in
-     Text(coin).font(.system(size: 9, weight: .semibold)).padding(.horizontal, 6).padding(.vertical, 3).background(accent.opacity(0.1), in: Capsule()).foregroundStyle(accent)
-    }
-    Text(news.source ?? "").font(.system(size: 10)).foregroundStyle(.tertiary).lineLimit(1)
-    Spacer()
-    if news.ai != nil {
-     Button(expanded == news.no ? "收起" : "AI 解读") { expanded = expanded == news.no ? nil : news.no }.font(.system(size: 10)).buttonStyle(.borderless)
-    }
-    Image(systemName: "arrow.up.right").font(.system(size: 9)).foregroundStyle(.tertiary)
-   }
-   if expanded == news.no, let ai = news.ai {
-    VStack(alignment: .leading, spacing: 7) {
-     ForEach(Array((ai.summary?.points ?? []).enumerated()), id: \.offset) { _, p in Text("• " + (p.zh ?? p.en ?? "")) }
-     ForEach(Array((ai.overview?.zh?.paragraphs ?? []).enumerated()), id: \.offset) { _, p in Text(p.text) }
-     if ai.overview?.status == "pending" { Text("AI 正在检索，请稍后刷新。") }
-     Text("AI 生成，仅供参考").foregroundStyle(.orange)
-    }.font(.caption).lineSpacing(3).padding(10).background(Color.white.opacity(0.04), in: RoundedRectangle(cornerRadius: 8))
-   }
-  }.padding(.horizontal, 20).padding(.vertical, 15)
- }
  private var footer: some View {
   HStack(spacing: 9) {
    Button { model.sound.toggle() } label: { Image(systemName: model.sound ? "speaker.wave.2" : "speaker.slash") }.help(model.sound ? "关闭提示音" : "开启提示音").accessibilityLabel("提示音开关")
    if model.mutedUntil > Date() { Text("暂时静音").foregroundStyle(.orange) }
    else { Text("北京时间").foregroundStyle(.secondary) }
    Spacer()
-   if let sync = model.lastSync { Text("更新 " + timeFormatter.string(from: sync).suffix(8)).font(.system(size: 12, design: .monospaced)).foregroundStyle(.secondary).lineLimit(1) }
+   if let sync = model.lastSync { Text("更新 " + NewsTime.format(sync).suffix(8)).font(.system(size: 12, design: .monospaced)).foregroundStyle(.secondary).lineLimit(1) }
    Button { model.refresh() } label: { Image(systemName: "arrow.clockwise") }.help("刷新快讯").accessibilityLabel("刷新快讯")
   }.font(.system(size: 10)).buttonStyle(.borderless).padding(.horizontal, 20).padding(.vertical, 12)
  }
@@ -191,6 +144,62 @@ struct CardView: View {
     }
    }
   }.padding(22).frame(width: 470, height: 650).preferredColorScheme(.dark)
+ }
+}
+
+// Status/footer changes do not invalidate the scrolling subtree.
+private struct NewsList: View, Equatable {
+ let items: [News]
+ let selected: Set<String>
+ @State private var expanded: Int?
+ static func == (lhs: Self, rhs: Self) -> Bool { lhs.items == rhs.items && lhs.selected == rhs.selected }
+ var body: some View {
+  ScrollView {
+   LazyVStack(spacing: 0) {
+    ForEach(items) { news in
+     VStack(spacing: 0) {
+      newsRow(news)
+      Divider().opacity(0.25).padding(.horizontal, 20)
+     }
+    }
+   }
+  }
+ }
+ private func newsRow(_ news: News) -> some View {
+  let channel = news.channels.first(where: selected.contains) ?? "main"
+  let tint = channelColor(channel)
+  return VStack(alignment: .leading, spacing: 9) {
+   HStack(spacing: 6) {
+    Text(Channel.name(channel))
+     .font(.system(size: 11, weight: .semibold)).foregroundStyle(tint)
+     .padding(.horizontal, 7).padding(.vertical, 4)
+     .background(tint.opacity(0.12), in: Capsule()).lineLimit(1)
+    Spacer()
+    Text(news.displayTime).font(.system(size: 13, weight: .medium, design: .monospaced)).foregroundStyle(.secondary).fixedSize()
+   }
+   Button { if let url = news.safeURL { NSWorkspace.shared.open(url) } } label: {
+    Text(news.title).font(.system(size: 14, weight: .medium)).lineSpacing(5).multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading).foregroundStyle(.primary)
+   }.buttonStyle(.plain).help("打开原文")
+   HStack(spacing: 5) {
+    ForEach(Array((news.coins ?? []).prefix(5)), id: \.self) { coin in
+     Text(coin).font(.system(size: 9, weight: .semibold)).padding(.horizontal, 6).padding(.vertical, 3).background(accent.opacity(0.1), in: Capsule()).foregroundStyle(accent)
+    }
+    Text(news.source ?? "").font(.system(size: 10)).foregroundStyle(.tertiary).lineLimit(1)
+    Spacer()
+    if news.ai != nil {
+     Button(expanded == news.no ? "收起" : "AI 解读") { expanded = expanded == news.no ? nil : news.no }.font(.system(size: 10)).buttonStyle(.borderless)
+    }
+    Image(systemName: "arrow.up.right").font(.system(size: 9)).foregroundStyle(.tertiary)
+   }
+   if expanded == news.no, let ai = news.ai {
+    VStack(alignment: .leading, spacing: 7) {
+     ForEach(Array((ai.summary?.points ?? []).enumerated()), id: \.offset) { _, p in Text("• " + (p.zh ?? p.en ?? "")) }
+     ForEach(Array((ai.overview?.zh?.paragraphs ?? []).enumerated()), id: \.offset) { _, p in Text(p.text) }
+     if ai.overview?.status == "pending" { Text("AI 正在检索，请稍后刷新。") }
+     Text("AI 生成，仅供参考").foregroundStyle(.orange)
+    }.font(.caption).lineSpacing(3).padding(10).background(Color.white.opacity(0.04), in: RoundedRectangle(cornerRadius: 8))
+   }
+  }.padding(.horizontal, 20).padding(.vertical, 15)
  }
 }
 

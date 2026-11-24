@@ -10,3 +10,10 @@
 - Generated transparent PNG icon with built-in image_gen, converted to all standard ICNS sizes. Prompt saved under Assets.
 
 Limits: no automated full network fault-injection suite; sleep cannot receive realtime; app restart silently establishes a fresh baseline. Local ad-hoc code signing, not a public notarized release.
+
+## Scrolling performance fix
+- Reproduced expensive main-thread merging: 300 rows × 10 merges took 7.169 s in an optimized build. Cached timestamp parsing/display reduced the same workload to 0.008 s.
+- Removed unchanged connection/error/item publications; cached filtered list; isolated the scroll subtree with Equatable content and stable single-root rows.
+- Added Performance.swift with a generous 0.5 s regression ceiling and tests for timestamp changes, API encoding round-trip, invalid time and sort tie-breaks.
+- Built and installed; exercised scrolling down multiple pages and back to top in the live seven-channel feed. This checks interaction, not an instrumented frame-rate measurement.
+- Independent read-only review found no important regressions.

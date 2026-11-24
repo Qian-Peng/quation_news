@@ -11,14 +11,33 @@ struct Channel: Identifiable {
  static func name(_ key: String) -> String { all.first { $0.id == key }?.name ?? key }
 }
 struct NewsPage: Decodable { let items: [News]; let next_cursor: String? }
-struct News: Codable, Identifiable {
- var no: Int; var time: String; var channels: [String]; var source: String?
+struct News: Codable, Identifiable, Equatable {
+ var no: Int
+ var time: String { didSet { updateTime() } }
+ private(set) var date: Date = .distantPast
+ private(set) var displayTime: String = ""
+ var channels: [String]; var source: String?
  var zh: String?; var en: String?; var coins: [String]?; var url: String; var ai: AI?
  var id: Int { no }
  var title: String { (zh?.isEmpty == false ? zh : en) ?? "快讯" }
- var date: Date {
-  let f = ISO8601DateFormatter(); f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-  return f.date(from: time) ?? ISO8601DateFormatter().date(from: time) ?? .distantPast
+ // Derived values are cached once on decoding, never parsed during sorting or scrolling.
+ enum CodingKeys: String, CodingKey { case no, time, channels, source, zh, en, coins, url, ai }
+ init(from decoder: Decoder) throws {
+  let c = try decoder.container(keyedBy: CodingKeys.self)
+  no = try c.decode(Int.self, forKey: .no)
+  time = try c.decode(String.self, forKey: .time)
+  channels = try c.decode([String].self, forKey: .channels)
+  source = try c.decodeIfPresent(String.self, forKey: .source)
+  zh = try c.decodeIfPresent(String.self, forKey: .zh)
+  en = try c.decodeIfPresent(String.self, forKey: .en)
+  coins = try c.decodeIfPresent([String].self, forKey: .coins)
+  url = try c.decode(String.self, forKey: .url)
+  ai = try c.decodeIfPresent(AI.self, forKey: .ai)
+  updateTime()
+ }
+ private mutating func updateTime() {
+  let value = NewsTime.parse(time)
+  date = value.0; displayTime = value.1
  }
  var safeURL: URL? { guard let u = URL(string: url), u.scheme == "https", u.host != nil else { return nil }; return u }
  func matches(coins filter: String, keyword: String) -> Bool {
@@ -27,13 +46,13 @@ struct News: Codable, Identifiable {
   let word = keyword.trimmingCharacters(in: .whitespacesAndNewlines)
   return coinMatch && (word.isEmpty || "\(zh ?? "") \(en ?? "")".localizedCaseInsensitiveContains(word))
  }
- struct AI: Codable {
+ struct AI: Codable, Equatable {
   var summary: Summary?; var overview: Overview?
-  struct Summary: Codable { var points: [Point]? }
-  struct Point: Codable { var zh: String?; var en: String? }
-  struct Overview: Codable { var status: String?; var zh: Language? }
-  struct Language: Codable { var paragraphs: [Paragraph]? }
-  struct Paragraph: Codable { var text: String }
+  struct Summary: Codable, Equatable { var points: [Point]? }
+  struct Point: Codable, Equatable { var zh: String?; var en: String? }
+  struct Overview: Codable, Equatable { var status: String?; var zh: Language? }
+  struct Language: Codable, Equatable { var paragraphs: [Paragraph]? }
+  struct Paragraph: Codable, Equatable { var text: String }
  }
 }
 struct FeedState {
@@ -69,4 +88,26 @@ struct CatchUp {
   return done
  }
 
+}
+
+// Shared formatters are protected because API decoding can run off the main thread.
+enum NewsTime {
+ private static let lock = NSLock()
+ private static let fractional: ISO8601DateFormatter = {
+  let f = ISO8601DateFormatter(); f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]; return f
+ }()
+ private static let standard = ISO8601DateFormatter()
+ private static let display: DateFormatter = {
+  let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX")
+  f.timeZone = TimeZone(identifier: "Asia/Shanghai"); f.dateFormat = "MM-dd HH:mm:ss"; return f
+ }()
+ static func parse(_ text: String) -> (Date, String) {
+  lock.lock(); defer { lock.unlock() }
+  guard let date = fractional.date(from: text) ?? standard.date(from: text) else { return (.distantPast, "时间未知") }
+  return (date, display.string(from: date))
+ }
+ static func format(_ date: Date) -> String {
+  lock.lock(); defer { lock.unlock() }
+  return display.string(from: date)
+ }
 }
