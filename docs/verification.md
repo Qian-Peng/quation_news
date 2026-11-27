@@ -26,3 +26,6 @@ Limits: no automated full network fault-injection suite; sleep cannot receive re
 - Independent review found Chinese-adjacent ticker matching and equal-time row-order issues; both reproduced by failing tests and fixed.
 - Default BlockBeats poll interval is 300 seconds per subscription, configurable, with separate worker/backoff. Existing Equation subscriptions and preferences retained.
 - On a later local ad-hoc signed rebuild, Keychain returned user-cancelled authorization (-128). Added nonblocking load and a retry button; Equation polling continues while BlockBeats awaits system authorization. Automated control of SecurityAgent is disallowed. Final UI verification subsequently confirmed authorization completed: both all-news and important copies of the same BlockBeats headlines displayed as separate rows, with no credential error.
+
+## BlockBeats merged tags — 2026-11-27
+Latest user request supersedes the earlier separate-row policy. BlockBeats identity is again provider + story number; all/important channels are unioned and importance is retained on refresh. UI displays a blue BlockBeats news tag and an orange important tag on the same row. Tests cover both arrival orders, one alert, provider isolation and retained tags. Build, core/adapter tests and performance regression checks pass.

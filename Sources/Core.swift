@@ -21,7 +21,7 @@ struct News: Codable, Identifiable, Equatable {
  var provider = "equation"
  var body: String?
  var isImportant = false
- var id: String { provider == "blockbeats" ? "\(provider):\(channels.first ?? "blockbeats"):\(no)" : "\(provider):\(no)" }
+ var id: String { "\(provider):\(no)" }
  var title: String { (zh?.isEmpty == false ? zh : en) ?? "快讯" }
  // Derived values are cached once on decoding, never parsed during sorting or scrolling.
  enum CodingKeys: String, CodingKey { case no, time, channels, source, zh, en, coins, url, ai, provider, body, isImportant }
@@ -78,7 +78,7 @@ struct FeedState {
   for news in incoming {
    if seen.insert(news.id).inserted && notify { fresh.append(news) }
    var merged = news
-   if news.provider != "blockbeats", let old = mapped[news.id] {
+   if let old = mapped[news.id] {
     merged.channels = Array(Set(old.channels + news.channels)).sorted()
     merged.isImportant = old.isImportant || news.isImportant
    }

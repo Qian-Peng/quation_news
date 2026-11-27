@@ -184,13 +184,17 @@ private struct NewsList: View, Equatable {
  }
  private func newsRow(_ news: News) -> some View {
   let channel = news.isImportant && selected.contains("blockbeats_important") ? "blockbeats_important" : (news.channels.first(where: selected.contains) ?? "main")
-  let tint = channelColor(channel)
+  let tagChannels = news.provider == "blockbeats" ? news.channels.sorted() : [channel]
   return VStack(alignment: .leading, spacing: 9) {
    HStack(spacing: 6) {
-    Text(Channel.name(channel))
-     .font(.system(size: 11, weight: .semibold)).foregroundStyle(tint)
-     .padding(.horizontal, 7).padding(.vertical, 4)
-     .background(tint.opacity(0.12), in: Capsule()).lineLimit(1)
+    ForEach(tagChannels, id: \.self) { key in
+     let tint = channelColor(key)
+     Text(key == "blockbeats_important" && tagChannels.count > 1 ? "重要" : Channel.name(key))
+      .font(.system(size: 11, weight: .semibold)).foregroundStyle(tint)
+      .padding(.horizontal, 7).padding(.vertical, 4)
+      .background(tint.opacity(0.12), in: Capsule()).lineLimit(1)
+      .help(Channel.name(key))
+    }
     Spacer()
     Text(news.displayTime).font(.system(size: 13, weight: .medium, design: .monospaced)).foregroundStyle(.secondary).fixedSize()
    }
@@ -201,7 +205,6 @@ private struct NewsList: View, Equatable {
     ForEach(Array((news.coins ?? []).prefix(5)), id: \.self) { coin in
      Text(coin).font(.system(size: 9, weight: .semibold)).padding(.horizontal, 6).padding(.vertical, 3).background(accent.opacity(0.1), in: Capsule()).foregroundStyle(accent)
     }
-    if news.isImportant { Text("重要").font(.system(size: 10, weight: .bold)).foregroundStyle(.orange) }
     Text(news.source ?? "").font(.system(size: 10)).foregroundStyle(.tertiary).lineLimit(1)
     Spacer()
     if news.body?.isEmpty == false {
