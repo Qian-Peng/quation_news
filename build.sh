@@ -2,7 +2,7 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 mkdir -p build/EquationNews.app/Contents/MacOS build/EquationNews.app/Contents/Resources
-swiftc -swift-version 5 -O -module-cache-path /tmp/eqn-module-cache -target arm64-apple-macosx13.0 Sources/Core.swift Sources/Monitor.swift Sources/App.swift -o build/EquationNews.app/Contents/MacOS/EquationNews -framework SwiftUI -framework AppKit -framework UserNotifications
+swiftc -swift-version 5 -O -module-cache-path /tmp/eqn-module-cache -target arm64-apple-macosx13.0 Sources/Core.swift Sources/BlockBeats.swift Sources/KeyStore.swift Sources/Monitor.swift Sources/App.swift -o build/EquationNews.app/Contents/MacOS/EquationNews -framework SwiftUI -framework AppKit -framework UserNotifications -framework Security
 cat > build/EquationNews.app/Contents/Info.plist <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">

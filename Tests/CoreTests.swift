@@ -36,7 +36,7 @@ import Foundation
   assert(p.playSound(at: now.addingTimeInterval(61)))
   let paused = AlertPolicy(banners: true, sound: true, paused: true, mutedUntil: .distantPast)
   assert(!paused.showBanner && !paused.playSound(at: now))
-  var catchup = CatchUp(previous: [1])
+  var catchup = CatchUp(previous: ["equation:1"])
   var three = one; three.no = 3
   assert(!catchup.append(NewsPage(items: [three, two], next_cursor: "older")))
   assert(catchup.cursor == "older" && catchup.received.count == 2)
@@ -44,7 +44,7 @@ import Foundation
   assert(catchup.received.map(\.no) == [3, 2, 1])
   var initial = CatchUp(previous: nil)
   assert(initial.append(NewsPage(items: [three], next_cursor: "older")))
-  var empty = CatchUp(previous: [1])
+  var empty = CatchUp(previous: ["equation:1"])
   assert(empty.append(NewsPage(items: [], next_cursor: nil)))
   print("PASS: decoding, UTC date, silent baseline, dedup, filters, independent notification and mute policy")
  }

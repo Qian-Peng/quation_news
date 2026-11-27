@@ -17,3 +17,12 @@ Limits: no automated full network fault-injection suite; sleep cannot receive re
 - Added Performance.swift with a generous 0.5 s regression ceiling and tests for timestamp changes, API encoding round-trip, invalid time and sort tie-breaks.
 - Built and installed; exercised scrolling down multiple pages and back to top in the live seven-channel feed. This checks interaction, not an instrumented frame-rate measurement.
 - Independent read-only review found no important regressions.
+
+## BlockBeats integration — 2026-11-27
+- Authorized environment key verified against the official API without displaying or writing the secret. Live adapter fetched 50 all-news items and 50 important items successfully.
+- Imported the environment key into macOS Keychain using the installed app; no key is embedded in source, preferences, or build output. GUI restart loaded news using Keychain.
+- User explicitly requested no cross-subscription deduplication: all/important entries retain distinct IDs and independent alerts. Same-subscription polling suppresses repeat alerts only. Distinct providers cannot collide.
+- Tests cover timestamp conversion, body sanitization, application-level errors, source IDs, separate subscriptions, importance, ASCII ticker boundaries next to Chinese, and stable ordering on equal timestamps/numbers.
+- Independent review found Chinese-adjacent ticker matching and equal-time row-order issues; both reproduced by failing tests and fixed.
+- Default BlockBeats poll interval is 300 seconds per subscription, configurable, with separate worker/backoff. Existing Equation subscriptions and preferences retained.
+- On a later local ad-hoc signed rebuild, Keychain returned user-cancelled authorization (-128). Added nonblocking load and a retry button; Equation polling continues while BlockBeats awaits system authorization. The final installation needs the user to allow Keychain access; automated control of SecurityAgent is disallowed.

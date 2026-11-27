@@ -19,10 +19,16 @@ import UserNotifications
  @Published var errorText = ""
  @Published var notificationStatus = "尚未检查"
  @Published var wsConnected = false
+ @Published var blockBeatsKeyStatus = "未配置"
+ @Published var blockBeatsInterval = 300.0 { didSet { save() } }
+ private var blockBeatsKey = ""
+ private let blockBeatsClient = BlockBeatsClient()
+ private var blockBeatsTask: Task<Void, Never>?
+ private var blockBeatsCatchups: [String: BlockBeatsCatchUp] = [:]
  var windowOpacityChanged: ((Double) -> Void)?
  var windowLevelChanged: ((Bool) -> Void)?
  private var feed = FeedState()
- private var baselines: [String: Set<Int>] = [:]
+ private var baselines: [String: Set<String>] = [:]
  private var catchups: [String: CatchUp] = [:]
  private var etags: [String: String] = [:]
  private var due: [String: Date] = [:]
@@ -51,15 +57,19 @@ import UserNotifications
   if defaults.object(forKey: "windowOpacity") != nil { windowOpacity = min(1, max(0.45, defaults.double(forKey: "windowOpacity"))) }
   mutedUntil = Date(timeIntervalSince1970: defaults.double(forKey: "mutedUntil"))
   coinFilter = defaults.string(forKey: "coins") ?? ""; keyword = defaults.string(forKey: "keyword") ?? ""
+  let interval = defaults.double(forKey: "blockBeatsInterval")
+  if [60.0, 180, 300, 900, 1800].contains(interval) { blockBeatsInterval = interval }
   loadingPreferences = false
   UNUserNotificationCenter.current().delegate = self
  }
  func start() {
   refreshPermission()
+  reloadBlockBeatsKey()
+  startBlockBeats()
   restTask = Task { [weak self] in
    while !Task.isCancelled {
     guard let self else { return }
-    let keys = self.selected.sorted { a, b in a == "main" ? b != "main" : (b == "main" ? false : a < b) }
+    let keys = self.selected.filter { !$0.hasPrefix("blockbeats") }.sorted { a, b in a == "main" ? b != "main" : (b == "main" ? false : a < b) }
     for key in keys where (self.due[key] ?? .distantPast) <= Date() {
      if Task.isCancelled { return }
      await self.fetchChannel(key)
@@ -71,9 +81,10 @@ import UserNotifications
   }
   startSocket()
  }
- func stop() { restTask?.cancel(); socketTask?.cancel(); heartbeat?.cancel(); socket?.cancel(with: .goingAway, reason: nil); session.invalidateAndCancel() }
+ func stop() { blockBeatsTask?.cancel(); restTask?.cancel(); socketTask?.cancel(); heartbeat?.cancel(); socket?.cancel(with: .goingAway, reason: nil); session.invalidateAndCancel() }
  private func save() {
   guard !loadingPreferences else { return }
+  defaults.set(blockBeatsInterval, forKey: "blockBeatsInterval")
   defaults.set(windowOpacity, forKey: "windowOpacity")
   defaults.set(Array(selected), forKey: "channels"); defaults.set(banners, forKey: "banners")
   defaults.set(sound, forKey: "sound"); defaults.set(paused, forKey: "paused")
@@ -87,6 +98,7 @@ import UserNotifications
   etags = etags.filter { selected.contains($0.key) }
   channelErrors = channelErrors.filter { selected.contains($0.key) }
   catchups = catchups.filter { selected.contains($0.key) }
+  blockBeatsCatchups = blockBeatsCatchups.filter { selected.contains($0.key) }
   updateHealth()
   due = [:]
  }
@@ -135,7 +147,7 @@ import UserNotifications
    }
    guard version == generation else { return }
    let fresh = feed.ingest(progress.received, notify: previous != nil)
-   baselines[key] = Set(progress.received.prefix(100).map(\.no))
+   baselines[key] = Set(progress.received.prefix(100).map(\.id))
    etags[key] = progress.firstETag
    catchups[key] = nil
    if items != feed.items { items = feed.items }; lastSync = Date(); channelErrors[key] = nil; updateHealth()
@@ -149,6 +161,70 @@ import UserNotifications
  private func updateHealth() {
   let message = channelErrors.values.sorted().joined(separator: "\n")
   if errorText != message { errorText = message }
+ }
+ func saveBlockBeatsKey(_ input: String) {
+  do {
+   try KeyStore.save(input)
+   reloadBlockBeatsKey()
+  } catch { blockBeatsKeyStatus = error.localizedDescription }
+ }
+ func reloadBlockBeatsKey() {
+  guard blockBeatsKeyStatus != "正在读取钥匙串…" else { return }
+  blockBeatsKeyStatus = "正在读取钥匙串…"
+  Task {
+   do {
+    let value = try await Task.detached { try KeyStore.load() }.value
+    blockBeatsKey = value ?? ""
+    blockBeatsKeyStatus = blockBeatsKey.isEmpty ? "未配置" : "已保存在钥匙串"
+    generation += 1; blockBeatsCatchups = [:]
+    due["blockbeats"] = .distantPast; due["blockbeats_important"] = .distantPast
+   } catch { blockBeatsKey = ""; blockBeatsKeyStatus = error.localizedDescription }
+  }
+ }
+ private func startBlockBeats() {
+  blockBeatsTask = Task { [weak self] in
+   while !Task.isCancelled {
+    guard let self else { return }
+    for key in self.selected.filter({ $0.hasPrefix("blockbeats") }).sorted() where (self.due[key] ?? .distantPast) <= Date() {
+     if Task.isCancelled { return }
+     await self.fetchBlockBeats(key)
+    }
+    try? await Task.sleep(nanoseconds: 1_000_000_000)
+   }
+  }
+ }
+ private func fetchBlockBeats(_ key: String) async {
+  let version = generation
+  due[key] = Date().addingTimeInterval(blockBeatsInterval)
+  guard !blockBeatsKey.isEmpty else {
+   channelErrors[key] = "\(Channel.name(key))：\(blockBeatsKeyStatus)（可在设置中重试）"; updateHealth(); return
+  }
+  do {
+   var progress = blockBeatsCatchups[key] ?? BlockBeatsCatchUp(previous: baselines[key])
+   var complete = false
+   for _ in 0..<3 {
+    let page = try await blockBeatsClient.fetch(page: progress.page, important: key == "blockbeats_important", apiKey: blockBeatsKey)
+    guard version == generation, selected.contains(key), !Task.isCancelled else { return }
+    complete = progress.append(page); blockBeatsCatchups[key] = progress
+    if complete { break }
+   }
+   guard complete else {
+    due[key] = Date().addingTimeInterval(15)
+    channelErrors[key] = "\(Channel.name(key))：正在分批补齐历史"
+    updateHealth(); return
+   }
+   let fresh = feed.ingest(progress.received, notify: progress.previous != nil)
+   baselines[key] = Set(progress.received.prefix(100).map(\.id))
+   blockBeatsCatchups[key] = nil
+   if items != feed.items { items = feed.items }
+   lastSync = Date(); channelErrors[key] = nil; updateHealth()
+   if blockBeatsKeyStatus != "已连接 · 密钥在钥匙串中" { blockBeatsKeyStatus = "已连接 · 密钥在钥匙串中" }
+   notify(fresh.filter { $0.matches(coins: coinFilter, keyword: keyword) })
+  } catch {
+   guard version == generation, selected.contains(key), !Task.isCancelled else { return }
+   channelErrors[key] = "\(Channel.name(key))：\(error.localizedDescription)"
+   due[key] = Date().addingTimeInterval(max(300, blockBeatsInterval)); updateHealth()
+  }
  }
  private func startSocket() {
   socketTask = Task { [weak self] in
@@ -212,14 +288,14 @@ import UserNotifications
   guard policy.showBanner else { return }
   let content = UNMutableNotificationContent()
   if news.count == 1, let n = news.first {
-   content.title = "方程式快讯 · \(n.source ?? Channel.name(n.channels.first ?? "main"))"
+   content.title = "快讯 · \(n.isImportant ? "【重要】" : "")\(n.source ?? Channel.name(n.channels.first ?? "main"))"
    content.body = n.title; content.userInfo = ["url": n.url]
   } else {
-   content.title = "方程式快讯 · \(news.count) 条新消息"
+   content.title = "快讯 · \(news.count) 条新消息"
    content.body = news.suffix(3).reversed().map(\.title).joined(separator: "\n")
    if let n = news.last { content.userInfo = ["url": n.url] }
   }
-  UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "news-\(news.last!.no)", content: content, trigger: nil)) { error in
+  UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "news-\(news.last!.id)", content: content, trigger: nil)) { error in
    if let error { Task { @MainActor in self.errorText = "通知发送失败：\(error.localizedDescription)" } }
   }
  }

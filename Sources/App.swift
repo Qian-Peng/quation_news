@@ -9,6 +9,7 @@ private func channelColor(_ key: String) -> Color {
   "korea": 0xC4A0FF, "tier2": 0xFFAC70, "tier3": 0xDAA87B,
   "alpha": 0xE4EC87, "hl": 0x8AE6CD, "earn": 0xA4D577,
   "pricechange": 0xFF8193, "major": 0xFF6262, "tfmoves": 0xFFAAAD,
+  "blockbeats": 0x6EB5FF, "blockbeats_important": 0xFFB45C,
   "oi": 0x75D6EE, "cz": 0xE9B0E7, "elon": 0xB2BBD5
  ]
  let rgb = palette[key] ?? 0xAEB8C8
@@ -18,6 +19,7 @@ private func channelColor(_ key: String) -> Color {
 struct CardView: View {
  @ObservedObject var model: Monitor
  @State private var showSettings = false
+ @State private var blockBeatsKeyInput = ""
  var body: some View {
   VStack(spacing: 0) {
    header
@@ -128,14 +130,29 @@ struct CardView: View {
         }.font(.system(size: 12))
        }
       }.padding(8)
-      Text("主频道：实时连接 + REST 补齐。其余频道：约 15–30 秒轮询。新订阅先静默载入历史。")
+      Text("主频道：实时连接 + REST 补齐。方程式其他频道：约 15–30 秒轮询。BlockBeats 按下方设置更新。新订阅先静默载入历史。")
        .font(.caption2).foregroundStyle(.secondary).padding(8)
      } label: { Text("订阅频道 · \(model.selected.count)") }
      GroupBox {
       VStack(alignment: .leading, spacing: 10) {
+       Text(model.blockBeatsKeyStatus).font(.caption).foregroundStyle(.secondary)
+       Button("重新读取钥匙串") { model.reloadBlockBeatsKey() }
+       SecureField("输入新的 BlockBeats API Key", text: $blockBeatsKeyInput).textFieldStyle(.roundedBorder)
+       Button("保存到钥匙串") { model.saveBlockBeatsKey(blockBeatsKeyInput); blockBeatsKeyInput = "" }.disabled(blockBeatsKeyInput.isEmpty)
+       Picker("更新间隔", selection: $model.blockBeatsInterval) {
+        Text("1 分钟").tag(60.0); Text("3 分钟").tag(180.0); Text("5 分钟").tag(300.0)
+        Text("15 分钟").tag(900.0); Text("30 分钟").tag(1800.0)
+       }
+       Text("额度取决于你的套餐。两个订阅分别请求；默认 5 分钟更新。重要标记来自官方重要快讯分类。")
+        .font(.caption2).foregroundStyle(.secondary)
+      }.padding(8)
+     } label: { Text("BlockBeats 接入") }
+
+     GroupBox {
+      VStack(alignment: .leading, spacing: 10) {
        TextField("币种，例如 BTC, ETH（留空为全部）", text: $model.coinFilter)
        TextField("关键词（留空为全部）", text: $model.keyword)
-       Text("筛选同时作用于卡片和新消息提醒；币种之间为“或”，与关键词为“且”。").font(.caption2).foregroundStyle(.secondary)
+       Text("筛选同时作用于卡片和提醒；币种之间为“或”，与关键词为“且”。BlockBeats 没有币种标签，按标题和正文中的完整代码匹配。").font(.caption2).foregroundStyle(.secondary)
       }.textFieldStyle(.roundedBorder).padding(8)
      } label: { Text("关注内容") }
      Toggle("卡片置于其他窗口上方", isOn: $model.floating)
@@ -151,7 +168,7 @@ struct CardView: View {
 private struct NewsList: View, Equatable {
  let items: [News]
  let selected: Set<String>
- @State private var expanded: Int?
+ @State private var expanded: String?
  static func == (lhs: Self, rhs: Self) -> Bool { lhs.items == rhs.items && lhs.selected == rhs.selected }
  var body: some View {
   ScrollView {
@@ -166,7 +183,7 @@ private struct NewsList: View, Equatable {
   }
  }
  private func newsRow(_ news: News) -> some View {
-  let channel = news.channels.first(where: selected.contains) ?? "main"
+  let channel = news.isImportant && selected.contains("blockbeats_important") ? "blockbeats_important" : (news.channels.first(where: selected.contains) ?? "main")
   let tint = channelColor(channel)
   return VStack(alignment: .leading, spacing: 9) {
    HStack(spacing: 6) {
@@ -184,14 +201,22 @@ private struct NewsList: View, Equatable {
     ForEach(Array((news.coins ?? []).prefix(5)), id: \.self) { coin in
      Text(coin).font(.system(size: 9, weight: .semibold)).padding(.horizontal, 6).padding(.vertical, 3).background(accent.opacity(0.1), in: Capsule()).foregroundStyle(accent)
     }
+    if news.isImportant { Text("重要").font(.system(size: 10, weight: .bold)).foregroundStyle(.orange) }
     Text(news.source ?? "").font(.system(size: 10)).foregroundStyle(.tertiary).lineLimit(1)
     Spacer()
+    if news.body?.isEmpty == false {
+     Button(expanded == news.id ? "收起" : "全文") { expanded = expanded == news.id ? nil : news.id }.font(.system(size: 10)).buttonStyle(.borderless)
+    }
     if news.ai != nil {
-     Button(expanded == news.no ? "收起" : "AI 解读") { expanded = expanded == news.no ? nil : news.no }.font(.system(size: 10)).buttonStyle(.borderless)
+     Button(expanded == news.id ? "收起" : "AI 解读") { expanded = expanded == news.id ? nil : news.id }.font(.system(size: 10)).buttonStyle(.borderless)
     }
     Image(systemName: "arrow.up.right").font(.system(size: 9)).foregroundStyle(.tertiary)
    }
-   if expanded == news.no, let ai = news.ai {
+   if expanded == news.id, let body = news.body {
+    Text(body).font(.system(size: 13)).lineSpacing(4).textSelection(.enabled)
+     .padding(10).frame(maxWidth: .infinity, alignment: .leading).background(Color.white.opacity(0.04), in: RoundedRectangle(cornerRadius: 8))
+   }
+   if expanded == news.id, let ai = news.ai {
     VStack(alignment: .leading, spacing: 7) {
      ForEach(Array((ai.summary?.points ?? []).enumerated()), id: \.offset) { _, p in Text("• " + (p.zh ?? p.en ?? "")) }
      ForEach(Array((ai.overview?.zh?.paragraphs ?? []).enumerated()), id: \.offset) { _, p in Text(p.text) }
@@ -260,6 +285,18 @@ private struct NewsList: View, Equatable {
 }
 @main struct EquationNewsApp {
  static func main() {
+  if CommandLine.arguments.contains("--import-blockbeats-key") {
+   guard let key = ProcessInfo.processInfo.environment["BLOCKBEATS_API_KEY"], !key.isEmpty else { print("BLOCKBEATS_API_KEY unavailable"); exit(1) }
+   do {
+    try KeyStore.save(key)
+    let defaults = UserDefaults.standard
+    var channels = Set(defaults.stringArray(forKey: "channels") ?? ["main"])
+    channels.formUnion(["blockbeats", "blockbeats_important"])
+    defaults.set(Array(channels), forKey: "channels")
+    print("BlockBeats key saved to Keychain; subscriptions enabled.")
+   } catch { print("Keychain import failed"); exit(1) }
+   return
+  }
   let app = NSApplication.shared
   let delegate = AppDelegate(); app.delegate = delegate
   withExtendedLifetime(delegate) { app.run() }
